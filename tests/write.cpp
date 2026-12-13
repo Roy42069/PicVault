@@ -1,0 +1,48 @@
+#include "vault/VerifiedWrite.h"
+#include <QtTest>
+
+// Exercise the same commit sequence with deterministic filesystem faults.
+struct TestFile {
+    QByteArray contents;
+    QString fault;
+    bool removed=false;
+    void write(const QByteArray &data) {
+        contents=data;
+        if(fault=="disk-full") {
+            contents.resize(8);
+            throw QString("disk full");
+        }
+        if(fault=="interrupt") throw QString("flush interrupted");
+        if(fault=="corrupt") contents.back()^=1;
+    }
+    QByteArray read() const { return contents; }
+    void removeVerifiedSource() {
+        if(fault=="denied") throw QString("permission denied");
+        removed=true;
+    }
+};
+
+class WriteTest : public QObject {
+    Q_OBJECT
+private slots:
+    void preserveSource() {
+        auto key=Vault::create("synthetic");
+        QImage img(128,128,QImage::Format_RGB32);
+        img.fill(Qt::blue);
+        QBuffer b;
+        b.open(QIODevice::WriteOnly);
+        QVERIFY(img.save(&b,"PNG"));
+        auto encrypted=key->encode(b.data());
+        for(auto fault:{"disk-full","interrupt","corrupt","changed","denied"}) {
+            TestFile dest{{},fault};
+            TestFile source{b.data(),fault};
+            if(source.fault=="changed") source.contents.append('x');
+            QVERIFY_THROWS_EXCEPTION(QString,
+                Store::verifiedWrite(source,dest,key,b.data(),encrypted));
+            QVERIFY(!source.removed);
+            QVERIFY(source.contents.startsWith(b.data()));
+        }
+    }
+};
+QTEST_GUILESS_MAIN(WriteTest)
+#include "write.moc"
