@@ -9,6 +9,39 @@
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
+#include <cmath>
+
+class PhotoView final : public QGraphicsView {
+public:
+    using QGraphicsView::QGraphicsView;
+
+    void zoom(qreal steps) {
+        if(scene()->items().isEmpty()) return;
+        // 以適應視窗的倍率為基準，避免連續滾動讓圖片消失或超出捲軸範圍。
+        const auto bounds=sceneRect();
+        const auto fit=qMin(width()/bounds.width(),height()/bounds.height());
+        const auto current=transform().m11();
+        const auto target=qBound(fit/16,current*std::pow(1.25,steps),fit*64);
+        scale(target/current,target/current);
+    }
+
+protected:
+    void wheelEvent(QWheelEvent *event) override {
+        const int delta=event->angleDelta().y();
+        if(!delta) {
+            QGraphicsView::wheelEvent(event);
+            return;
+        }
+        const auto pos=event->position().toPoint();
+        const auto point=mapToScene(pos);
+        zoom(delta/120.0);
+        const auto offset=mapFromScene(point)-pos;
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value()+offset.x());
+        verticalScrollBar()->setValue(verticalScrollBar()->value()+offset.y());
+        event->accept();
+    }
+};
 
 // 繪製時只查快取和模型，避免在介面執行緒等候磁碟讀取或解密。
 class Tile final : public QStyledItemDelegate {
@@ -120,7 +153,7 @@ void Gallery::preview(int row) {
     dialog.resize(940,650);
     dialog.setStyleSheet("QDialog,QGraphicsView{background:#18212d;color:white} QLabel{color:white}");
     QVBoxLayout layout(&dialog);
-    auto view=new QGraphicsView(&dialog);
+    auto view=new PhotoView(&dialog);
     view->setScene(new QGraphicsScene(view));
     view->setDragMode(QGraphicsView::ScrollHandDrag);
     view->setRenderHint(QPainter::SmoothPixmapTransform);
@@ -137,8 +170,8 @@ void Gallery::preview(int row) {
     button("上一張",Qt::Key_Left,[this]{showPhoto(current-1);});
     button("下一張",Qt::Key_Right,[this]{showPhoto(current+1);});
     bar->addStretch();
-    button("縮小",Qt::Key_Minus,[view]{view->scale(.8,.8);});
-    button("放大",Qt::Key_Plus,[view]{view->scale(1.25,1.25);});
+    button("縮小",Qt::Key_Minus,[view]{view->zoom(-1);});
+    button("放大",Qt::Key_Plus,[view]{view->zoom(1);});
     button("適應視窗",Qt::Key_0,[view]{view->fitInView(view->sceneRect(),Qt::KeepAspectRatio);});
     button("全螢幕",Qt::Key_F11,[&dialog]{
         if(dialog.isFullScreen()) dialog.showNormal(); else dialog.showFullScreen();

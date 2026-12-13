@@ -41,6 +41,20 @@ private slots:
             if(view && !view->scene()->items().isEmpty()) {
                 displayed=true;
                 probe.stop();
+                auto wheel=[view](int delta) {
+                    auto *viewport=view->viewport();
+                    const QPoint pos(viewport->width()/3,viewport->height()/2);
+                    QWheelEvent event(pos,viewport->mapToGlobal(pos),{},QPoint(0,delta),
+                                      Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+                    QApplication::sendEvent(viewport,&event);
+                };
+                const auto initial=view->transform().m11();
+                wheel(120);
+                QCOMPARE(view->transform().m11(),initial*1.25);
+                wheel(-60);
+                QVERIFY(view->transform().m11()>initial);
+                wheel(-60);
+                QCOMPARE(view->transform().m11(),initial);
                 lock->click();
             }
         });
