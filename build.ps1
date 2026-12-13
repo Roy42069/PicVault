@@ -1,17 +1,37 @@
 ﻿param(
-    [string]$QtRoot = $env:QT_ROOT_DIR,
-    [string]$OpenSSLRoot = $env:OPENSSL_ROOT_DIR,
+    [string]$QtRoot,
+    [string]$OpenSSLRoot,
     [switch]$CheckCryptoOnly,
-    [switch]$Package
+    [switch]$Package,
+    [string]$CMakeDir = $env:CMAKE_BIN_DIR,
+    [string]$VisualStudioRoot = $env:VSINSTALLDIR
 )
 $ErrorActionPreference = 'Stop'
-$cmakeDir = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
-if (-not (Test-Path "$cmakeDir\cmake.exe")) {
-    $cmakeDir = Split-Path (Get-Command cmake.exe).Source
+. (Join-Path $PSScriptRoot 'scripts\Dependencies.ps1')
+$sdk = Resolve-PicVaultSdk -QtRoot $QtRoot -OpenSSLRoot $OpenSSLRoot -CheckCryptoOnly:$CheckCryptoOnly
+$QtRoot = $sdk.Qt
+$OpenSSLRoot = $sdk.OpenSSL
+if (-not $VisualStudioRoot) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $VisualStudioRoot = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    }
 }
-if (-not $OpenSSLRoot) { $OpenSSLRoot = 'D:\download\Miniconda3\Library' }
+if (-not $VisualStudioRoot -or -not (Test-Path -LiteralPath "$VisualStudioRoot\VC\Tools\MSVC")) {
+    throw 'Visual Studio 2022 C++ tools missing. Specify -VisualStudioRoot or VSINSTALLDIR.'
+}
+$VisualStudioRoot = (Get-Item -LiteralPath $VisualStudioRoot).FullName
+if (-not $CMakeDir) {
+    $cmake = Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($cmake) { $CMakeDir = Split-Path $cmake.Source }
+    else { $CMakeDir = Join-Path $VisualStudioRoot 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin' }
+}
+if (-not (Test-Path -LiteralPath "$CMakeDir\cmake.exe") -or -not (Test-Path -LiteralPath "$CMakeDir\ctest.exe")) {
+    throw 'CMake and CTest missing. Specify -CMakeDir or CMAKE_BIN_DIR.'
+}
 $buildDir = Join-Path $PSScriptRoot 'build\msvc'
 $configure = @('-G','Visual Studio 17 2022','-A','x64','-DBUILD_TESTING=ON',"-DOPENSSL_ROOT_DIR=$OpenSSLRoot")
+$configure += "-DCMAKE_GENERATOR_INSTANCE=$VisualStudioRoot"
 $originalPath = $env:Path
 $originalPluginPath = $env:QT_PLUGIN_PATH
 try {
@@ -21,15 +41,6 @@ try {
         $buildDir = Join-Path $PSScriptRoot 'build\crypto'
         $configure += '-DPICVAULT_CHECK_CRYPTO_ONLY=ON'
     } else {
-        if (-not $QtRoot) {
-            $QtRoot = Get-Item -Path 'D:\Qt\6.*\msvc2022_64','C:\Qt\6.*\msvc2022_64' -ErrorAction SilentlyContinue |
-                Where-Object { $_.Parent.Name -match '^6\.\d+\.\d+$' } |
-                Sort-Object { [version]$_.Parent.Name } -Descending |
-                Select-Object -First 1 -ExpandProperty FullName
-        }
-        if (-not $QtRoot -or -not (Test-Path "$QtRoot\lib\cmake\Qt6\Qt6Config.cmake")) {
-            throw 'Qt 6 MSVC x64 SDK missing. Pass -QtRoot pointing to the msvc2022_64 directory.'
-        }
         $env:Path = "$QtRoot\bin;$env:Path"
         $configure += "-DCMAKE_PREFIX_PATH=$QtRoot"
         $configure += "-DQt6_DIR=$QtRoot\lib\cmake\Qt6"
@@ -50,8 +61,8 @@ try {
         Copy-Item -LiteralPath "$OpenSSLRoot\bin\libcrypto-3-x64.dll" -Destination $bin
         Copy-Item -LiteralPath "$QtRoot\plugins\platforms\qoffscreen.dll" -Destination "$bin\platforms"
         Set-Content -LiteralPath "$bin\qt.conf" -Value '[Paths]','Prefix=.' -Encoding ascii
-        $crt = Get-Item 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT' |
-            Sort-Object FullName -Descending | Select-Object -First 1
+        $crt = Get-Item -Path "$VisualStudioRoot\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
         if (-not $crt) { throw 'Visual C++ runtime not found' }
         Copy-Item -Path "$($crt.FullName)\*.dll" -Destination $bin
         # 限制搜尋路徑，檢查部署目錄能否在沒有開發環境的情況下自行啟動。

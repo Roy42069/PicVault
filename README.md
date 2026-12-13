@@ -27,7 +27,16 @@
 
 ## 開發
 
-本機使用 Visual Studio 2022 Community x64、Windows SDK、CMake、Qt 6.8.3 MSVC 2022 x64 與 OpenSSL 3.0.18。在專案目錄以 PowerShell 執行：
+需要 Visual Studio 2022 的 x64 C++ 工具、Windows SDK、CMake 3.21 以上、Qt 6.5 以上的 MSVC 2022 x64 套件和 OpenSSL 3 x64 開發套件。腳本優先使用命令列參數，其次是環境變數，兩者皆未指定才自動偵測。指定的路徑無效時會提示修正。
+
+| 參數 | 環境變數 | 自動搜尋方式 |
+| --- | --- | --- |
+| `-QtRoot` | `QT_ROOT_DIR` | 從 PATH 的 qtpaths 或 qmake 找到 `msvc2022_64`，再檢查本機固定磁碟的 `Qt\6.*\msvc2022_64`，優先較新版本。 |
+| `-OpenSSLRoot` | `OPENSSL_ROOT_DIR` | 檢查目前 Conda 環境的 Library、PATH 中 openssl 的安裝目錄和 Program Files 下的 OpenSSL-Win64。根目錄須包含 bin、include 及 lib。 |
+| `-VisualStudioRoot` | `VSINSTALLDIR` | 用 vswhere 找到有安裝 x64 C++ 工具的 Visual Studio 2022。 |
+| `-CMakeDir` | `CMAKE_BIN_DIR` | 先查 PATH，再查 Visual Studio 內附的 CMake。指定時填入含 cmake.exe 與 ctest.exe 的目錄。 |
+
+建置腳本接受以上四個參數，兩支效能測試腳本也接受前兩個。在專案目錄以 PowerShell 執行：
 
 ```powershell
 .\build.ps1
@@ -36,7 +45,7 @@
 .\tests\speed.ps1
 ```
 
-第一個指令建置 Release 並執行 CTest。第二個指令另建立發行目錄並在限制 PATH 的環境執行離屏自測。第三個指令使用暫存合成圖片進行規模測試，報告在 `build/scale.txt`。第四個指令以合成 JPEG 比較逐張加密和批次 Pipeline 的吞吐量，並逐檔解密比對。開發套件位置不同時可在建置指令加上 `-QtRoot` 和 `-OpenSSLRoot`。
+第一個指令建置 Release 並執行 CTest。第二個指令另建立發行目錄並在限制 PATH 的環境執行離屏自測。第三個指令使用暫存合成圖片進行規模測試，報告在 `build/scale.txt`。第四個指令以合成 JPEG 比較逐張加密和批次 Pipeline 的吞吐量，並逐檔解密比對。
 
 在專案所在磁碟執行 `.\tests\speed.ps1 -Hdd` 可測試每張約 3 MB 的合成 JPEG。建立測試檔時略過 Windows 檔案快取，加密時沿用正式程式的讀寫方式。測試檔放在建置目錄下的暫存資料夾，完成後自動清除。
 

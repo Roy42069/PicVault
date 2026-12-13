@@ -1,10 +1,10 @@
-﻿param([string]$QtRoot='D:\Qt\6.8.3\msvc2022_64',
-      [string]$OpenSSLRoot='D:\download\Miniconda3\Library',
-      [switch]$Hdd)
+﻿param([string]$QtRoot, [string]$OpenSSLRoot, [switch]$Hdd)
+. (Join-Path $PSScriptRoot '..\scripts\Dependencies.ps1')
+$sdk = Resolve-PicVaultSdk -QtRoot $QtRoot -OpenSSLRoot $OpenSSLRoot
 # 只在測速期間加入 Qt 和 OpenSSL 路徑，結束後還原呼叫端的環境。
 $old = $env:Path
 try {
-    $env:Path = "$QtRoot\bin;$OpenSSLRoot\bin;$old"
+    $env:Path = "$($sdk.Qt)\bin;$($sdk.OpenSSL)\bin;$old"
     $options = @()
     if ($Hdd) { $options += "--hdd" }
     & "$PSScriptRoot\..\build\msvc\Release\speed.exe" @options
