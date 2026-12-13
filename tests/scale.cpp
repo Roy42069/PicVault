@@ -18,6 +18,7 @@ private slots:
         mem.dwLength=sizeof(mem);
         GlobalMemoryStatusEx(&mem);
         qInfo()<<"RAM MiB"<<(mem.ullTotalPhys>>20)<<"PNG bytes"<<buf.size();
+        // 固定圖片總數，比較集中在單一目錄與分散存放時的載入成本。
         for(int groups:{1,100}) {
             QTemporaryDir dir(QDir::currentPath()+"/scale-XXXXXX");
             QVERIFY(dir.isValid());
@@ -48,6 +49,7 @@ private slots:
                 QElapsedTimer t;
                 t.start();
                 w.openFolder(root,key);
+                // 以前 16 張縮圖可用的時間衡量首次顯示延遲。
                 auto ready=[view]{
                     for(int i=0;i<16;++i) if(!view->thumbnail(i)) return false;
                     return true;
@@ -68,6 +70,7 @@ private slots:
             QCOMPARE(plan.items.size(),5);
             for(auto &f:plan.items) Store::protect(root,f,key);
             QCOMPARE(Store::scan(root,true,key).items.size(),0);
+            // 逐檔比對原先的雜湊值，確認增量加密沒有改寫既有密文。
             for(auto it=hashes.begin();it!=hashes.end();++it) {
                 QFile f(it.key());
                 QVERIFY(f.open(QIODevice::ReadOnly));

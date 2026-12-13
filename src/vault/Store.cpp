@@ -28,6 +28,7 @@ Listing list(const QString &dir) {
     require(search!=INVALID_HANDLE_VALUE,"無法列出資料夾內容");
     auto close=qScopeGuard([&]{FindClose(search);});
     do {
+        // 跳過重新解析點，避免沿著連結瀏覽其他位置。
         if(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
         auto name=QString::fromWCharArray(data.cFileName);
         if(name=="." || name=="..") continue;
@@ -60,16 +61,17 @@ Plan scan(const QString &root, bool recursive, Vault::Ptr key, const std::atomic
         const auto files = QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden |
             QDir::System | QDir::NoDotAndDotDot,QDir::NoSort);
         QList<QFileInfo> local;
+        // 先暫存本層候選檔，確認沒有未知保險箱後再併入計畫。
         bool foreign = false;
         for (auto &file : files) {
             if (cancel && cancel->load()) return {};
             const auto path = file.absoluteFilePath();
             if (file.isDir()) continue;
             if (file.suffix().compare("pice",Qt::CaseInsensitive)==0) {
-                // A missing marker must never silently start a second vault.
+                // 缺少識別檔時，既有密文可能是復原原保險箱的唯一線索。
                 if (!key) foreign = true;
-                // Existing files authenticate their own vault when opened.
-                // Scanning never rewrites them or reads every ciphertext header.
+                // 已解鎖時，既有密文留到開啟時才驗證所屬保險箱。
+                // 這樣增量掃描就不必逐一讀取舊檔的檔頭。
             } else if (picture(path)) {
                 if (!regular(path,false) || file.size()>Vault::Limit ||
                     QFileInfo::exists(path+".pice"))
@@ -103,7 +105,7 @@ QImage load(const QString &path, Vault::Ptr key, bool thumbnail) {
     return decode(key->read(f,thumbnail));
 }
 
-// Hold the new output exclusively until verification and source disposition finish.
+// 從讀寫到驗證結束都獨占檔案，避免其他程序在途中替換來源或輸出。
 class Exclusive {
     HANDLE h;
 public:
@@ -128,11 +130,13 @@ public:
             "檔案讀取失敗");
         return data;
     }
+    // 寫入完成後還要同步檔案緩衝區，失敗時不可進入刪除流程。
     void write(const QByteArray &data) {
         DWORD n=0;
         require(WriteFile(h,data.constData(),DWORD(data.size()),&n,nullptr)
             && n==data.size() && FlushFileBuffers(h), "寫入或同步失敗，請檢查磁碟空間");
     }
+    // 透過原本的控制代碼標記刪除，避免重新依路徑尋找來源。
     void removeVerifiedSource() {
         FILE_DISPOSITION_INFO flag{TRUE};
         require(SetFileInformationByHandle(h,FileDispositionInfo,&flag,sizeof flag),
@@ -155,13 +159,16 @@ void protect(const QString &root,const QFileInfo &item,Vault::Ptr key) {
         && regular(path,false) && picture(path)
         && now.canonicalFilePath().startsWith(base+"/",Qt::CaseInsensitive),
         "檔案不在保險箱內或為連結");
+    // 掃描到確認之間，父目錄可能已變成連結或獨立保險箱。
     for (auto parent=now.absolutePath(); parent!=root; parent=QFileInfo(parent).absolutePath())
         require(parent.startsWith(root+"/") && regular(parent,true)
             && !QFileInfo::exists(marker(parent)), "目錄已變更或為獨立保險箱");
+    // 多讀一個位元組，連識別檔尾端多出的資料也能偵測。
     QFile id(marker(root));
     require(regular(id.fileName(),false) && id.open(QIODevice::ReadOnly)
         && id.read(key->header().size()+1)==key->header(),"保險箱識別資料已變更");
     Exclusive source(path,false);
+    // 取得獨占存取權後更新檔案資訊，再與掃描時的快照比對。
     now.refresh();
     require(now.size()==item.size() && now.lastModified()==item.lastModified()
         && now.size()<=Vault::Limit,"掃描後來源已變更");

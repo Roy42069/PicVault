@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$QtRoot = $env:QT_ROOT_DIR,
     [string]$OpenSSLRoot = $env:OPENSSL_ROOT_DIR,
     [switch]$CheckCryptoOnly,
@@ -16,6 +16,7 @@ $originalPath = $env:Path
 $originalPluginPath = $env:QT_PLUGIN_PATH
 try {
     $env:Path = "$OpenSSLRoot\bin;$originalPath"
+    # 僅檢查加密函式庫時使用獨立建置目錄，避免影響完整版本的 CMake 快取。
     if ($CheckCryptoOnly) {
         $buildDir = Join-Path $PSScriptRoot 'build\crypto'
         $configure += '-DPICVAULT_CHECK_CRYPTO_ONLY=ON'
@@ -53,6 +54,7 @@ try {
             Sort-Object FullName -Descending | Select-Object -First 1
         if (-not $crt) { throw 'Visual C++ runtime not found' }
         Copy-Item -Path "$($crt.FullName)\*.dll" -Destination $bin
+        # 限制搜尋路徑，檢查部署目錄能否在沒有開發環境的情況下自行啟動。
         $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
         $env:QT_PLUGIN_PATH = "$bin"
         $result = Start-Process -FilePath "$bin\PicVault.exe" -ArgumentList '-platform','offscreen','--self-test' -WorkingDirectory $bin -WindowStyle Hidden -PassThru

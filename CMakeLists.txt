@@ -4,6 +4,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
+    # 明確指定原始碼與執行字元集，避免繁中註解和訊息受 Windows 系統語系影響。
     add_compile_options(/utf-8 /permissive- /W4)
 endif()
 
@@ -15,6 +16,7 @@ if(BUILD_TESTING)
     add_test(NAME crypto_smoke COMMAND crypto_smoke)
 endif()
 
+# 只檢查 OpenSSL 時，在尋找 Qt 之前結束設定。
 option(PICVAULT_CHECK_CRYPTO_ONLY "Check compiler and OpenSSL without Qt" OFF)
 if(PICVAULT_CHECK_CRYPTO_ONLY)
     return()
@@ -28,6 +30,7 @@ target_link_libraries(vault_ui PUBLIC Qt6::Widgets OpenSSL::Crypto)
 qt_add_executable(PicVault WIN32 src/main.cpp)
 target_link_libraries(PicVault PRIVATE vault_ui)
 install(TARGETS PicVault RUNTIME DESTINATION bin)
+# 效能與大量檔案測試可單獨執行，避免一般回歸測試耗時過長。
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(speed tests/speed.cpp)

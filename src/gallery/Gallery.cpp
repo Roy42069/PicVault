@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+// 繪製時只查快取和模型，避免在介面執行緒等候磁碟讀取或解密。
 class Tile final : public QStyledItemDelegate {
     Gallery *grid;
 public:
@@ -50,6 +51,7 @@ Gallery::Gallery(QWidget *parent):QListView(parent) {
     setEditTriggers(NoEditTriggers);
     setItemDelegate(new Tile(this));
     workers.setMaxThreadCount(2);
+    // 捲動事件會連續觸發，短暫停頓後再依最後的位置安排縮圖。
     auto timer=new QTimer(this);
     timer->setSingleShot(true);
     connect(timer,&QTimer::timeout,this,&Gallery::schedule);
@@ -66,6 +68,7 @@ Gallery::~Gallery() {
     resetImages();
     workers.waitForDone();
 }
+// 快取以列號索引，換目錄時相同列號可能指向完全不同的圖片。
 void Gallery::resetImages(Vault::Ptr session) {
     ++generation;
     workers.clear();
@@ -87,7 +90,7 @@ void Gallery::schedule() {
     const int columns=qMax(1,viewport()->width()/gridSize().width());
     const int start=verticalScrollBar()->value()/gridSize().height()*columns;
     const int span=(viewport()->height()/gridSize().height()+2)*columns;
-    // Drop obsolete queued work before adding visible rows, then one adjacent screen.
+    // 清除尚未開始的工作，先排可見範圍，再向下和向上各預載約一頁。
     ++generation;
     workers.clear();
     auto queue=[this](int row) {
@@ -98,6 +101,7 @@ void Gallery::schedule() {
             QImage image;
             try { image=Store::load(path,session,true); } catch(const QString &) {}
             QMetaObject::invokeMethod(this,[this,row,image,epoch]{
+                // 已開始的工作無法從佇列移除，回到介面時再排除過期結果。
                 if(epoch!=generation) return;
                 if(image.isNull()) errors.insert(row);
                 else thumbs.insert(row,new QImage(image),image.sizeInBytes());
@@ -143,6 +147,7 @@ void Gallery::preview(int row) {
         if(auto *lock=window()->findChild<QPushButton*>("lock")) lock->click();
     });
     button("關閉",Qt::Key_Escape,[&dialog]{dialog.reject();});
+    // 等對話框完成初始配置後，再依實際可用空間縮放圖片。
     QTimer::singleShot(0,&dialog,[this,row]{showPhoto(row);});
     dialog.exec();
     viewer=nullptr;
@@ -156,6 +161,7 @@ void Gallery::showPhoto(int row) {
     auto i=model()->index(row,0);
     if(!i.data(Qt::UserRole+1).toBool()) return;
     current=row;
+    // 換圖時讓舊預覽和縮圖工作失效，優先處理目前選取的原圖。
     ++previewId;
     ++generation;
     workers.clear();
@@ -178,6 +184,7 @@ void Gallery::showPhoto(int row) {
         QImage image;
         try { image=Store::load(path,session,false); } catch(const QString &) {}
         QMetaObject::invokeMethod(this,[this,row,draw,image,id] {
+            // 連續切換時可能先收到舊圖，必須在存取預覽視窗前確認請求仍有效。
             if(id!=previewId || !viewer || current!=row) return;
             draw(image);
             if(!image.isNull() && image.sizeInBytes()<=full.maxCost()) {
@@ -188,6 +195,7 @@ void Gallery::showPhoto(int row) {
     },1);
 }
 
+// 相鄰圖片以低優先序載入，完成後再次確認剩餘空間，避免淘汰目前的圖片。
 void Gallery::prefetch(int row) {
     for(int adjacent:{row-1,row+1}) {
         auto i=model()->index(adjacent,0);

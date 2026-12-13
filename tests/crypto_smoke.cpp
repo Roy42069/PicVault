@@ -3,6 +3,7 @@
 #include <openssl/rand.h>
 #include <iostream>
 
+// 不依賴 Qt，先確認 OpenSSL 能產生亂數、執行 scrypt 並取得所需的加密演算法。
 int main() {
     std::cout << OpenSSL_version(OPENSSL_VERSION) << '\n';
     unsigned char salt[16], key[32];

@@ -1,7 +1,7 @@
 #include "vault/VerifiedWrite.h"
 #include <QtTest>
 
-// Exercise the same commit sequence with deterministic filesystem faults.
+// 用可控制的模擬檔案重現寫入、同步、資料損壞及刪除權限等錯誤。
 struct TestFile {
     QByteArray contents;
     QString fault;
@@ -33,6 +33,7 @@ private slots:
         b.open(QIODevice::WriteOnly);
         QVERIFY(img.save(&b,"PNG"));
         auto encrypted=key->encode(b.data());
+        // 每種故障都走正式的驗證流程，確認即使部分密文已寫出也不會刪除原圖。
         for(auto fault:{"disk-full","interrupt","corrupt","changed","denied"}) {
             TestFile dest{{},fault};
             TestFile source{b.data(),fault};

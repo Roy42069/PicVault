@@ -3,6 +3,7 @@
 class Incremental : public QObject {
     Q_OBJECT
 private slots:
+    // 比較本層與遞迴掃描，確認重掃不會重複加密，也不會跨入子保險箱。
     void batch() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
@@ -34,6 +35,7 @@ private slots:
         QCOMPARE(Store::scan(root,true,key).items.size(),0);
         QVERIFY(d.exists("子/B/ignore.png"));
     }
+    // 模擬掃描後才出現的同名輸出及來源變更，兩種情況都要保留原圖。
     void failures() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());

@@ -14,7 +14,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-// One model reset per directory, with no item or widget allocation per photo.
+// 切換目錄時一次重設清單模型，避免為每張照片建立獨立的介面元件。
 class PhotoList final : public QAbstractListModel {
     QStringList files;
     int protectedCount=0;
@@ -22,6 +22,7 @@ public:
     using QAbstractListModel::QAbstractListModel;
     void replace(QStringList encrypted, const QStringList &plain) {
         beginResetModel();
+        // 密文排在前段，讓圖庫能以列號判斷是否可預覽。
         protectedCount=int(encrypted.size());
         files=std::move(encrypted);
         files+=plain;
@@ -34,6 +35,7 @@ public:
     QVariant data(const QModelIndex &index,int role) const override {
         int row=index.row();
         if(row<0 || row>=files.size()) return {};
+        // 圖庫透過 UserRole 取得完整路徑，UserRole + 1 則表示是否已加密。
         if(role==Qt::UserRole+1) return row<protectedCount;
         if(role==Qt::UserRole) return files[row];
         if(role!=Qt::DisplayRole) return {};
@@ -127,6 +129,7 @@ MainWindow::MainWindow(QWidget *parent):QMainWindow(parent) {
     connect(encrypt,&QPushButton::clicked,this,[this]{scan(true);});
     connect(add,&QPushButton::clicked,this,[this]{scan(false);});
     connect(tree,&QTreeWidget::currentItemChanged,this,[this](auto *node){if(node) browse(node);});
+    // 展開時才讀取子目錄，避免初次開啟就走訪整棵目錄樹。
     connect(tree,&QTreeWidget::itemExpanded,this,[this](auto *node){
         if(tree->currentItem()!=node) tree->setCurrentItem(node);
         else if(!node->childCount()) browse(node);
@@ -158,6 +161,7 @@ void MainWindow::controls() {
 }
 
 void MainWindow::clearSession() {
+    // 先讓舊回覆失效，再清空介面，防止鎖定後又顯示上一個保險箱的內容。
     ++epoch;
     if(stop) *stop=true;
     jobs.clear();
@@ -173,7 +177,7 @@ void MainWindow::clearSession() {
     controls();
 }
 
-// Only the GUI thread runs the returned continuation. Lock invalidates queued results.
+// 背景工作只計算結果，回傳的函式留給介面執行緒執行。
 void MainWindow::run(std::function<std::function<void()>()> job) {
     busy=true;
     controls();
@@ -184,6 +188,7 @@ void MainWindow::run(std::function<std::function<void()>()> job) {
         catch(const QString &why) { error=why; }
         catch(...) { error="無法完成操作，請檢查檔案與記憶體"; }
         QMetaObject::invokeMethod(this,[this,id,error,done]{
+            // 鎖定或切換工作後，舊回覆連忙碌狀態也不能改動。
             if(epoch!=id) return;
             busy=false;
             controls();
@@ -206,6 +211,7 @@ void MainWindow::enter(const QString &dir) {
     }
     auto id=Store::marker(root);
     bool recover=!QFileInfo::exists(id);
+    // 識別檔遺失時由使用者選擇建立或復原，避免自動產生另一把主金鑰。
     if(recover) {
         QMessageBox box(QMessageBox::Question,"找不到保險箱識別檔",
             "若這是新資料夾，請建立保險箱。若識別檔遺失，可選取原有的加密圖片復原。",
@@ -226,6 +232,7 @@ void MainWindow::enter(const QString &dir) {
         pw.fill(QChar(0));
         auto session=Store::unlock(id,std::move(password));
         if(recover) {
+            // 先驗證選取檔案的縮圖能正常解密和解碼，再重建識別檔。
             Store::load(id,session,true);
             Store::initialize(dir,session);
         }
@@ -255,6 +262,7 @@ void MainWindow::browse(QTreeWidgetItem *node) {
     path->setText(crumbs.join("　›　"));
     path->setToolTip(QDir::toNativeSeparators(folder));
     notice->setText("讀取資料夾…");
+    // 在背景列出本層檔案，樹狀節點與模型只在回到介面後更新。
     run([this,node,dir=folder]{
         return [this,node,listing=Store::list(dir)]{
             const auto &[dirs,encrypted,plain]=listing;
@@ -289,6 +297,7 @@ void MainWindow::scan(bool recursive) {
 void MainWindow::confirm(Store::Plan plan) {
     QStringList list;
     for(auto &f:plan.items) list<<QDir(root).relativeFilePath(f.filePath());
+    // 建立新保險箱前，只要掃描到未知密文，就阻止整批寫入。
     bool blocked=plan.items.isEmpty() || (!key && plan.unknown);
     auto message=blocked ? QString("沒有可處理的圖片，或包含未識別的保險箱。") :
         QString("將加密 %1 張圖片。每張驗證成功後會刪除原圖。\n忘記密碼將無法復原，請確認已有備份。").arg(list.size());
@@ -301,6 +310,7 @@ void MainWindow::confirm(Store::Plan plan) {
     if(!blocked) box.setDefaultButton(QMessageBox::Cancel);
     box.exec();
     notice->setText("未變更檔案");
+    // 只有明確按下確認才繼續，關閉對話框也視為取消。
     if(blocked || box.clickedButton()!=accept) return;
     QString password;
     if(!key) {
@@ -321,6 +331,7 @@ void MainWindow::confirm(Store::Plan plan) {
         int done=0,processed=0;
         QStringList errors;
         for(auto &file:plan.items) {
+            // 每張圖片開始前檢查取消旗標，已進入寫入與驗證的單張流程會繼續完成。
             if(cancel->load()) break;
             try { Store::protect(dir,file,session); ++done; }
             catch(const QString &why) { errors<<file.filePath()+" — "+why; }

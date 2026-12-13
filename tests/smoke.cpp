@@ -12,6 +12,7 @@
 class Smoke : public QObject {
     Q_OBJECT
 private slots:
+    // 從預覽中鎖定，再重新開啟並鎖定，檢查延遲回覆是否讓縮圖重新出現。
     void galleryAndLock() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -55,6 +56,7 @@ private slots:
         QCOMPARE(grid->model()->rowCount(),0);
         QVERIFY(!gallery->thumbnail(0));
     }
+    // 取消確認對話框後，原圖應保留，且不得產生加密檔。
     void cancelScan() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
@@ -82,6 +84,7 @@ private slots:
         QVERIFY(QFile::exists(tmp.filePath("a.png")));
         QVERIFY(!QFile::exists(tmp.filePath("a.png.pice")));
     }
+    // 尚未選取資料夾時，應能選取資料夾但不能啟動加密。
     void initialState() {
         MainWindow window;
         window.show();
@@ -92,6 +95,7 @@ private slots:
         QVERIFY(encrypt && !encrypt->isEnabled());
     }
 
+    // 檢查測試環境能否讀取支援的圖片格式，以便辨識缺少的 Qt 外掛。
     void imagePlugins() {
         const auto formats = QImageReader::supportedImageFormats();
         for (const auto *name : {"jpeg", "png", "bmp", "gif", "tiff", "webp"})

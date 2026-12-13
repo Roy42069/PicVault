@@ -9,7 +9,7 @@
 #include <openssl/rand.h>
 #include <random>
 
-// Only synthetic fixtures created by this process are passed to Store::protect.
+// 加密成功會刪除來源，因此只傳入本測試在暫存目錄建立的合成圖片。
 static void benchmark(Vault::Ptr session, int width, int height, int quality, int count) {
     QTemporaryDir tmp(QCoreApplication::applicationDirPath()+"/bench-XXXXXX");
     require(tmp.isValid(),"temporary directory failed");
@@ -53,6 +53,7 @@ static void benchmark(Vault::Ptr session, int width, int height, int quality, in
     }
     const double aesMs=clock.nsecsElapsed()/1e8;
     clock.restart();
+    // 分開計時，區分記憶體內編碼與包含磁碟同步、回讀驗證的完整流程。
     for(int i=0;i<count;++i) session->encode(data);
     const double encodeMs=clock.nsecsElapsed()/1e6/count;
     clock.restart();

@@ -1,0 +1,8 @@
+root = true
+
+[*]
+charset = utf-8
+
+# Windows PowerShell 5.1 需要 BOM 才能可靠辨識 UTF-8 中文。
+[*.ps1]
+charset = utf-8-bom

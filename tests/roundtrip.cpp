@@ -4,6 +4,7 @@
 class RoundTrip : public QObject {
     Q_OBJECT
 private slots:
+    // 從圖片檔頭重新解鎖，確認原始位元組與等比例縮圖都能取回。
     void reopen() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -25,11 +26,13 @@ private slots:
         QCOMPARE(reopened->read(file,false), original);
         QCOMPARE(QImage::fromData(reopened->read(file,true)).size(), QSize(256,64));
         const auto thumbEnd=file.pos();
+        // 讀完縮圖後的位置應落在原圖區段起點，原圖另含 28 位元組的驗證開銷。
         QCOMPARE(thumbEnd,encrypted.size()-original.size()-28);
         auto badThumb=encrypted;
         badThumb[thumbEnd-1]^=1;
         QBuffer damaged(&badThumb);
         damaged.open(QIODevice::ReadOnly);
+        // 兩段各自驗證，縮圖受損時仍應能取回完整原圖。
         QVERIFY_THROWS_EXCEPTION(QString,reopened->read(damaged,true));
         QCOMPARE(reopened->read(damaged,false),original);
         QVERIFY(source.exists());
