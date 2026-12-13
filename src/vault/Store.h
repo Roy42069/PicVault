@@ -2,6 +2,7 @@
 #include "Codec.h"
 #include <QFileInfo>
 #include <atomic>
+#include <functional>
 
 namespace Store {
 // 掃描只建立候選清單，實際寫入前會再次核對每個來源。
@@ -25,6 +26,15 @@ Plan scan(const QString &root, bool recursive, Vault::Ptr key,
 void initialize(const QString &root, Vault::Ptr key);
 // 每次處理一張圖片，密文回讀驗證成功後才要求刪除來源。
 void protect(const QString &root, const QFileInfo &item, Vault::Ptr key);
+struct BatchResult {
+    // 只統計成功項目的各階段耗時，重疊執行時總和可超過實際經過時間。
+    qint64 readNs=0, encodeNs=0, writeNs=0, verifyNs=0;
+    int done = 0;
+    QStringList errors;
+};
+// 在呼叫端依清單順序回報已完成的張數（含失敗）。取消時完成已開始寫入的項目。
+BatchResult protectBatch(const QString &root, const QList<QFileInfo> &items, Vault::Ptr key,
+                         const std::atomic_bool &cancel, std::function<void(int)> progress = {});
 Vault::Ptr unlock(const QString &file, QByteArray password);
 // small 為真時只讀取已加密的縮圖區段。
 QImage load(const QString &path, Vault::Ptr key, bool small);

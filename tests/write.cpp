@@ -32,14 +32,15 @@ private slots:
         QBuffer b;
         b.open(QIODevice::WriteOnly);
         QVERIFY(img.save(&b,"PNG"));
-        auto encrypted=key->encode(b.data());
+        const auto packet=key->encode(b.data());
         // 每種故障都走正式的驗證流程，確認即使部分密文已寫出也不會刪除原圖。
         for(auto fault:{"disk-full","interrupt","corrupt","changed","denied"}) {
+            auto encrypted=packet;
             TestFile dest{{},fault};
             TestFile source{b.data(),fault};
             if(source.fault=="changed") source.contents.append('x');
             QVERIFY_THROWS_EXCEPTION(QString,
-                Store::verifiedWrite(source,dest,key,b.data(),encrypted));
+                (Store::writeSynced(dest,encrypted), Store::verifyAndRemove(source,dest,key,b.data())));
             QVERIFY(!source.removed);
             QVERIFY(source.contents.startsWith(b.data()));
         }

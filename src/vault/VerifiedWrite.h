@@ -6,10 +6,13 @@ namespace Store {
 // File 的 write 必須先同步到磁碟才可返回，驗證期間也須防止兩個檔案被替換。
 // 正式程式與故障測試共用這段流程，任一步驟拋出例外就中止後續操作。
 template<class File>
-void verifiedWrite(File &source,File &dest,Vault::Ptr key,
-                   const QByteArray &original,QByteArray encoded) {
+void writeSynced(File &dest,QByteArray &encoded) {
     dest.write(encoded);
     encoded.clear();
+}
+
+template<class File>
+void verifyAndRemove(File &source,File &dest,Vault::Ptr key,const QByteArray &original) {
     // 從目的檔重新讀取，才能檢查實際寫出的資料。
     QBuffer disk;
     disk.setData(dest.read());

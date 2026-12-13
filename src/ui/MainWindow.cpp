@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 #include "gallery/Gallery.h"
 #include <QCloseEvent>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
@@ -328,24 +329,31 @@ void MainWindow::confirm(Store::Plan plan) {
             password.fill(QChar(0));
             if(!cancel->load()) Store::initialize(dir,session);
         }
-        int done=0,processed=0;
-        QStringList errors;
-        for(auto &file:plan.items) {
-            // 每張圖片開始前檢查取消旗標，已進入寫入與驗證的單張流程會繼續完成。
-            if(cancel->load()) break;
-            try { Store::protect(dir,file,session); ++done; }
-            catch(const QString &why) { errors<<file.filePath()+" — "+why; }
-            ++processed;
-            if(processed%10==0 || processed==1)
-                QMetaObject::invokeMethod(this,[this,cancel,processed,total=plan.items.size()]{
-                    if(!cancel->load()) notice->setText(QString("加密與驗證中  %1 / %2").arg(processed).arg(total));
-                });
+        QElapsedTimer timer;
+        timer.start();
+        auto progress=[this,cancel=cancel,total=plan.items.size(),&timer](int processed) {
+            if(processed%10!=0 && processed!=1) return;
+            const double rate=processed*1000.0/qMax<qint64>(1,timer.elapsed());
+            QMetaObject::invokeMethod(this,[this,cancel=cancel,processed,total=total,rate]{
+                if(!cancel->load()) notice->setText(QString("加密與驗證中  %1 / %2  ·  %3 張/秒")
+                    .arg(processed).arg(total).arg(rate,0,'f',1));
+            });
+        };
+        auto result=Store::protectBatch(dir,plan.items,session,*cancel,progress);
+        const double seconds=timer.nsecsElapsed()/1e9;
+        auto summary=QString("成功 %1 張，略過 %2 項，失敗 %3 張\n批次耗時 %4 秒")
+            .arg(result.done).arg(plan.issues.size()).arg(result.errors.size()).arg(seconds,0,'f',1);
+        if(result.done && seconds>0) {
+            auto ms=[&](qint64 ns){return QString::number(ns/1e6/result.done,'f',1);};
+            summary+=QString("，平均成功 %1 張/秒\n\n每張成功圖片平均耗時（毫秒）"
+                             "\n讀取 %2　縮圖與加密 %3\n寫入與同步 %4　回讀驗證與刪除 %5"
+                             "\n不同圖片的階段可同時執行，耗時不能直接相加。")
+                .arg(result.done/seconds,0,'f',2).arg(ms(result.readNs),ms(result.encodeNs),
+                    ms(result.writeNs),ms(result.verifyNs));
         }
-        return [this,dir,session,done,errors,skipped=plan.issues.size()]{
+        return [this,dir,session,summary,errors=result.errors]{
             openFolder(dir,session);
-            QMessageBox report(QMessageBox::Information,"處理結果",
-                QString("成功 %1 張，略過 %2 項，失敗 %3 張").arg(done).arg(skipped).arg(errors.size()),
-                QMessageBox::Ok,this);
+            QMessageBox report(QMessageBox::Information,"處理結果",summary,QMessageBox::Ok,this);
             report.setDetailedText(errors.join('\n'));
             report.exec();
         };

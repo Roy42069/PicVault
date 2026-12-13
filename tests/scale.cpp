@@ -68,7 +68,8 @@ private slots:
             for(int i=0;i<5;i++) QVERIFY(image.save(dirs[i%groups]+QString("/new%1.png").arg(i)));
             auto plan=Store::scan(root,true,key);
             QCOMPARE(plan.items.size(),5);
-            for(auto &f:plan.items) Store::protect(root,f,key);
+            const std::atomic_bool cancel=false;
+            QCOMPARE(Store::protectBatch(root,plan.items,key,cancel).done,5);
             QCOMPARE(Store::scan(root,true,key).items.size(),0);
             // 逐檔比對原先的雜湊值，確認增量加密沒有改寫既有密文。
             for(auto it=hashes.begin();it!=hashes.end();++it) {

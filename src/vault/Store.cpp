@@ -3,6 +3,10 @@
 #include <QDir>
 #include <QDateTime>
 #include <QScopeGuard>
+#include <QThreadPool>
+#include <QElapsedTimer>
+#include <deque>
+#include <future>
 #include <qt_windows.h>
 
 namespace Store {
@@ -151,7 +155,7 @@ void initialize(const QString &root,Vault::Ptr key) {
     require(out.read()==key->header(),"識別檔驗證失敗");
 }
 
-void protect(const QString &root,const QFileInfo &item,Vault::Ptr key) {
+static void checkPath(const QString &root,const QFileInfo &item,Vault::Ptr key) {
     const auto path = item.absoluteFilePath();
     const auto base = QFileInfo(root).canonicalFilePath();
     QFileInfo now(path);
@@ -167,14 +171,131 @@ void protect(const QString &root,const QFileInfo &item,Vault::Ptr key) {
     QFile id(marker(root));
     require(regular(id.fileName(),false) && id.open(QIODevice::ReadOnly)
         && id.read(key->header().size()+1)==key->header(),"保險箱識別資料已變更");
-    Exclusive source(path,false);
-    // 取得獨占存取權後更新檔案資訊，再與掃描時的快照比對。
-    now.refresh();
-    require(now.size()==item.size() && now.lastModified()==item.lastModified()
-        && now.size()<=Vault::Limit,"掃描後來源已變更");
-    const auto original = source.read();
-    auto encoded = key->encode(original);
-    Exclusive dest(path+".pice",true);
-    verifiedWrite(source,dest,key,original,std::move(encoded));
+}
+
+// 一張圖片從讀取到驗證都持有相同的獨占控制代碼。每個階段只交給一個執行緒。
+struct Transfer {
+    QFileInfo item;
+    std::unique_ptr<Exclusive> source, dest;
+    QByteArray original, encoded;
+
+    void read(const QString &root,Vault::Ptr key) {
+        checkPath(root,item,key);
+        source=std::make_unique<Exclusive>(item.absoluteFilePath(),false);
+        QFileInfo now(item.absoluteFilePath());
+        require(now.size()==item.size() && now.lastModified()==item.lastModified()
+            && now.size()<=Vault::Limit,"掃描後來源已變更");
+        original=source->read();
+    }
+    void write(const QString &root,Vault::Ptr key) {
+        // 排隊期間目錄或識別檔可能已變更。
+        checkPath(root,item,key);
+        dest=std::make_unique<Exclusive>(item.absoluteFilePath()+".pice",true);
+        writeSynced(*dest,encoded);
+    }
+    void verify(Vault::Ptr key) {
+        verifyAndRemove(*source,*dest,key,original);
+    }
+};
+
+void protect(const QString &root,const QFileInfo &item,Vault::Ptr key) {
+    Transfer file;
+    file.item=item;
+    file.read(root,key);
+    file.encoded=key->encode(file.original);
+    file.write(root,key);
+    file.verify(key);
+}
+
+// 每個階段依相同順序入列。上游的取消或例外經由 future 傳遞到收集端。
+template<class Work>
+static std::future<bool> schedule(QThreadPool &pool,Work work) {
+    auto task=std::make_shared<std::packaged_task<bool()>>(std::move(work));
+    auto result=task->get_future();
+    pool.start([task]{ (*task)(); });
+    return result;
+}
+
+BatchResult protectBatch(const QString &root,const QList<QFileInfo> &items,Vault::Ptr key,
+                         const std::atomic_bool &cancel,std::function<void(int)> progress) {
+    constexpr qint64 budget=32*1024*1024;
+    constexpr size_t capacity=4;
+    struct Job : Transfer {
+        std::future<bool> encryption, writing, finished;
+        qint64 readNs=0, encodeNs=0, writeNs=0, verifyNs=0;
+    };
+    std::deque<Job> pending;
+    // 反向解構時先等待上游結束，最後才釋放 pending。
+    QThreadPool verifier, writer, encoder;
+    for(auto pool:{&encoder,&writer,&verifier}) pool->setMaxThreadCount(1);
+    BatchResult result;
+    qint64 bytes=0;
+    int processed=0;
+    auto collect=[&] {
+        auto &job=pending.front();
+        bool completed=true;
+        try {
+            completed=job.finished.get();
+            if(completed) {
+                ++result.done;
+                result.readNs+=job.readNs;
+                result.encodeNs+=job.encodeNs;
+                result.writeNs+=job.writeNs;
+                result.verifyNs+=job.verifyNs;
+            }
+        } catch(const QString &why) {
+            result.errors<<job.item.filePath()+" — "+why;
+        } catch(...) {
+            result.errors<<job.item.filePath()+" — 處理圖片時發生例外";
+        }
+        bytes-=job.item.size();
+        pending.pop_front();
+        if(completed && progress) progress(++processed);
+    };
+    for(const auto &item:items) {
+        while(!pending.empty() && (pending.size()>=capacity || bytes+item.size()>budget))
+            collect();
+        if(cancel.load()) break;
+        auto &job=pending.emplace_back();
+        job.item=item;
+        bytes+=item.size();
+        try {
+            QElapsedTimer timer;
+            timer.start();
+            job.read(root,key);
+            job.readNs=timer.nsecsElapsed();
+        } catch(...) {
+            std::promise<bool> failed;
+            failed.set_exception(std::current_exception());
+            job.finished=failed.get_future();
+            continue;
+        }
+        job.encryption=schedule(encoder,[&] {
+            if(cancel.load()) return false;
+            QElapsedTimer timer;
+            timer.start();
+            job.encoded=key->encode(job.original);
+            job.encodeNs=timer.nsecsElapsed();
+            return true;
+        });
+        job.writing=schedule(writer,[&] {
+            if(!job.encryption.get() || cancel.load()) return false;
+            QElapsedTimer timer;
+            timer.start();
+            job.write(root,key);
+            job.writeNs=timer.nsecsElapsed();
+            return true;
+        });
+        job.finished=schedule(verifier,[&] {
+            if(!job.writing.get()) return false;
+            QElapsedTimer timer;
+            timer.start();
+            job.verify(key);
+            job.verifyNs=timer.nsecsElapsed();
+            return true;
+        });
+    }
+    while(!pending.empty()) collect();
+    return result;
 }
 }
